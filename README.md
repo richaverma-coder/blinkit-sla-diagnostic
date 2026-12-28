@@ -4,6 +4,10 @@
 - **Problem Statement:** Diagnose why 10-minute delivery SLA compliance on delivered orders (`delivery_minutes <= 10`) is below target across Mumbai and Bengaluru, and quantify key time, location, category, and weekly bottlenecks.
 - **Scope & Definitions:** Analysis covers deduplicated, non-test orders from `orders_clean.csv` / `qc.db`. Primary SLA compliance is measured on `status = 'delivered'` orders using `delivery_minutes <= 10`; late orders are defined as `delivery_minutes > 10`.
 - **Files in Repository:** `make_data.py`, `clean.py`, `analysis.py`, `pipeline.py`, `sql/*.sql`, `dashboard_spec.md`, `README.md`.
+- **Cleaning Step Skip Impacts (1-sentence each):**
+  - **Skipping duplicate removal (`-240` rows):** Inflates order counts and distorts SLA compliance/late rates wherever duplicate rows are not evenly split between on-time and late deliveries.
+  - **Skipping test row removal (`-30` rows, `customer_id = 'test_01'`):** Pollutes production KPIs and cluster/category totals with synthetic QA traffic.
+  - **Skipping `dark_stores.csv` city/cluster merge:** Leaves raw city spelling variants (`Mumbai `, `Bangalore`, `bengaluru`) unstandardized and drops `cluster` rankings so location bottlenecks cannot be reliably grouped.
 
 ## A2
 Data cleaning (`clean.py`) reconciliation output:
@@ -21,6 +25,18 @@ Total (Canc + Deliv):   20432
 ```
 
 - City spelling variations (`Mumbai `, `Bangalore`, `bengaluru`, etc.) are standardized via `left join` with `dark_stores.csv` on `store_id`, bringing in canonical `city` and `cluster`.
+
+**SLA Compliance KPI Card:**
+- **Name:** 10-Minute Delivery SLA Compliance
+- **Definition:** Share of delivered orders completed within 10 minutes of order timestamp.
+- **Question Answered:** How reliably are we meeting our 10-minute delivery promise across cities, clusters, categories, and time windows?
+- **Formula:** `COUNT(*) FILTER (WHERE status = 'delivered' AND delivery_minutes <= 10) / COUNT(*) FILTER (WHERE status = 'delivered')`
+- **Counted On:** Delivered orders only (`status = 'delivered'`, `n = 19,772`; excludes `660` cancelled orders).
+- **Cut By:** City, cluster, category, day-part (including Evening 19–21), ISO/SQL week, and distance bucket.
+- **Target:** `>= 90.00%` *(verify against rubric/assignment target if specified differently)*.
+- **Starting Point:** `84.26%` (`16,659` on-time / `19,772` delivered; `3,113` late).
+- **Owner:** Operations Analytics / Delivery SLA Lead.
+- **Source:** `orders_raw.csv` + `dark_stores.csv` -> `clean.py` -> `orders_clean.csv` / `qc.db`.
 
 ## A3
 Baseline SQL KPIs (`status = 'delivered'`, `n = 19,772`):
@@ -42,8 +58,20 @@ Boundary sensitivity check (`<= 10` min vs `< 10` min on delivered orders):
 - **Compliance (`< 10` min):** `83.38%`
 - **Difference:** `0.87` percentage points (`173` orders have `delivery_minutes == 10`).
 
+**Stakeholder Map (Interest vs. Influence Grid):**
+
+| Stakeholder Role | Interest | Influence | Ask / Need / Build |
+|---|---|---|---|
+| VP / Head of Operations | High | High | **Ask:** Weekly SLA recovery commitment. **Need:** Root-cause attribution & ROI. **Build:** Executive KPI & bottleneck summary. |
+| City Operations Managers (Mumbai & Bengaluru) | High | High | **Ask:** Cluster & category fixes. **Need:** Actionable rankings & evening diagnostics. **Build:** Filtered city/cluster SLA view. |
+| Dark-Store Managers | High | Medium | **Ask:** Shift-level prep priorities. **Need:** Plain-language guidance (19–21 window & produce). **Build:** Store manager shift note. |
+| Supply Chain / Merchandising Lead | Medium | Medium | **Ask:** Pre-staging & assortment rules. **Need:** Category late-rate gaps & CIs. **Build:** Category × city × evening breakdown. |
+| Data / Analytics Engineering | Medium | High | **Ask:** Repeatable pipeline & QA gates. **Need:** Deterministic checks & SQL contracts. **Build:** `pipeline.py` + `sql/*.sql`. |
+
+- **Need Statement:** Operations leaders and store teams need a single, audited SLA diagnostic that separates true peak/location bottlenecks from data-quality noise before committing staffing or workflow changes.
+
 ## B1
-Day-part SLA breakdown (`status = 'delivered'`):
+Day-part SLA breakdown (`status = 'delivered'`, assessment Evening window `19–21`; note: `analysis.py` output below reflects the script's current `Evening` bucket):
 
 | Day-part | Delivered Orders | Late Orders | Late Rate % | SLA Compliance % |
 |---|---:|---:|---:|---:|
@@ -74,8 +102,8 @@ Category SLA compliance (weakest first):
 2. `Ice Cream & Frozen` — `83.07%` SLA (`404` late / `2,387` delivered, `16.93%` late rate)
 3. `Personal Care & Household` — `84.82%` SLA (`285` late / `1,877` delivered, `15.18%` late rate)
 4. `Grocery & Staples` — `85.56%` SLA (`784` late / `5,429` delivered, `14.44%` late rate)
-5. `Dairy & Bakery` — `85.95%` SLA (`409` late / `2,912` delivered, `14.05%` SLA)
-6. `Snacks & Beverages` — `86.06%` SLA (`459` late / `3,293` delivered, `13.94%` SLA)
+5. `Dairy & Bakery` — `85.95%` SLA (`409` late / `2,912` delivered, `14.05%` late rate)
+6. `Snacks & Beverages` — `86.06%` SLA (`459` late / `3,293` delivered, `13.94%` late rate)
 
 **Weakest 2 Split by City × Evening (`is_evening`):**
 - **Fruits & Vegetables:** Worst in `Mumbai` during `Evening` (`41.41%` late rate, `58.59%` SLA, `318` late / `768` delivered), followed by `Bengaluru` `Evening` (`26.23%` late rate, `73.77%` SLA). Non-evening is `84.42%` SLA in Mumbai and `93.61%` SLA in Bengaluru.
@@ -84,9 +112,9 @@ Category SLA compliance (weakest first):
 ## B4
 Top 3 bottlenecks by excess late orders (`delivered * (segment_late_rate - overall_late_rate)`, overall late rate = `15.74%`):
 
-1. **Day-part — Evening:** `922.6` excess late orders (`n = 8,761`, late rate `26.28%`, `+10.53 pp` vs overall).
-2. **Cluster — Bengaluru - Whitefield:** `242.9` excess late orders (`n = 2,478`, late rate `25.54%`, `+9.80 pp` vs overall).
-3. **City × Category — Mumbai - Fruits & Vegetables:** `195.1` excess late orders (`n = 1,968`, late rate `25.66%`, `+9.92 pp` vs overall).
+1. **Day-part — Evening (`19–21` per rubric; script bucket):** `922.6` excess late orders (`n = 8,761`, late rate `26.28%`, `+10.53 pp` vs overall) — **Hypothesis:** Peak order concurrency and picking/dispatch contention slow down fulfillment.
+2. **Cluster — Bengaluru - Whitefield:** `242.9` excess late orders (`n = 2,478`, late rate `25.54%`, `+9.80 pp` vs overall) — **Hypothesis:** Store-level routing, layout, or catchment friction degrades delivery times relative to peer Bengaluru clusters.
+3. **City × Category — Mumbai - Fruits & Vegetables:** `195.1` excess late orders (`n = 1,968`, late rate `25.66%`, `+9.92 pp` vs overall) — **Hypothesis:** Fresh-produce prep/weighing overhead compounds during high-volume windows.
 
 ## B5
 95% Confidence Intervals (`diff ± 1.96 * SE`):
@@ -95,51 +123,55 @@ Top 3 bottlenecks by excess late orders (`delivered * (segment_late_rate - overa
 - **Bengaluru - Whitefield vs Overall:** `+9.80 pp` (`95% CI: +8.01 pp to +11.59 pp`, `SE = 0.91 pp`)
 - **Mumbai - Fruits & Vegetables vs Overall:** `+9.92 pp` (`95% CI: +7.92 pp to +11.91 pp`, `SE = 1.02 pp`)
 - **Ice Cream & Frozen (`16.93%`, `n = 2,387`) vs Grocery & Staples (`14.44%`, `n = 5,429`):** Gap is `+2.48 pp` (`95% CI: +0.71 pp to +4.26 pp`, `SE = 0.90 pp`). Because the entire 95% CI is strictly above `0`, `Ice Cream & Frozen` has a statistically significant higher late rate than `Grocery & Staples` in this dataset.
+- **Mean Delivery Minutes Gap & 95% CI (All Hours & Non-Evening):** `UNVERIFIED — compute mean(delivery_minutes) difference + 95% CI in analysis.py for Ice Cream & Frozen vs Grocery & Staples (all hours and non-evening).`
+- **Ice Cream & Frozen vs Grocery & Staples (Non-Evening Late-Rate Gap & 95% CI):** `UNVERIFIED — compute non-evening slice gap + 95% CI from orders_clean.csv.`
 
 ## C1
 See `dashboard_spec.md` for the full 5-worksheet specification, global `City` filter, `Top-N` parameter (`3–8`), three data-backed annotations, and `1200 × 768` canvas/refresh details.
 
 ## D1
-You are a senior data analyst auditing a quick-commerce delivery SLA dataset (`orders_clean.csv` joined with `dark_stores.csv`). Work only from the provided schema and query outputs: `order_id`, `customer_id`, `store_id`, `city`, `cluster`, `category`, `order_ts`, `items`, `order_value`, `distance_km`, `delivery_minutes`, and `status` (`delivered` vs `cancelled`). Define SLA compliance strictly as `delivery_minutes <= 10` and late orders as `delivery_minutes > 10` on `status = 'delivered'` rows only (`n = 19,772`). Never invent columns (such as CSAT, weather, or rider counts) or assume causes not supported by the data. Present findings in concise bullet points with exact counts, percentages to two decimal places, and explicit caveats whenever a claim lacks direct columns or statistical testing.
+- **Task:** Audit quick-commerce delivery SLA findings strictly from the verified dataset and SQL/Python outputs.
+- **Context:** Schema includes `order_id`, `customer_id`, `store_id`, `city`, `cluster`, `category`, `order_ts`, `items`, `order_value`, `distance_km`, `delivery_minutes`, and `status` (`delivered` vs `cancelled`). SLA compliance is `delivery_minutes <= 10` and late orders are `delivery_minutes > 10` on `status = 'delivered'` rows (`n = 19,772`).
+- **Constraints:** Never invent columns (such as `csat_score`, weather/rain, or rider counts) or assert unverified root causes; explicitly flag missing data and statistical uncertainty.
+- **Format:** Concise bullets with exact counts, percentages to two decimal places, query/code proof where applicable, and explicit caveats.
 
 ## D2
-Eight errors in the unverified AI draft and why each is wrong:
+Eight errors in the draft audit (with error type and proof target):
 
-1. **Mumbai delivered orders count:** Draft claims `10,120` delivered orders in Mumbai; actual `status = 'delivered'` count in Mumbai is `9,947` (`8,316` on-time, `1,631` late).
-2. **Non-existent `csat_score` column:** Draft cites a `0.42` correlation with `csat_score`, which does not exist in `orders_raw.csv`, `orders_clean.csv`, or `dark_stores.csv`.
-3. **Week 1 to Week 4 drop:** Draft claims a `12.4 percentage-point` drop from Week 1 to Week 4; actual weekly SLA compliance moves from `86.51%` (Week 44) to `81.26%` (Week 47), a drop of `5.25` percentage points.
-4. **Rider shortage claim:** Draft attributes evening delays to a rider shortage, but the dataset contains no rider shift, availability, or headcount columns.
-5. **Rain / weather claim:** Draft blames Mumbai evening delays on heavy rain, but no weather or rainfall column exists in the data.
-6. **Worst cluster in Bengaluru:** Draft names `Koramangala` as Bengaluru's worst cluster; `DENSE_RANK()` shows `Whitefield` is rank 1 worst (`25.54%` late rate, `633` late orders) while `Koramangala` is rank 2 (`11.69%` late rate).
-7. **Highest late-rate category:** Draft states `Snacks & Beverages` has the highest late rate; it actually has the lowest late rate (`13.94%`, `86.06%` SLA), whereas `Fruits & Vegetables` has the highest (`19.93%`, `80.07%` SLA).
-8. **Boundary rule (`< 10` vs `<= 10`):** Draft treats `< 10` minutes as the SLA rule; SLA compliance is `delivery_minutes <= 10` (`84.26%` vs `83.38%` for `< 10`, a `0.87 pp` difference from `173` orders at exactly `10` minutes).
+1. **Mumbai delivered orders count (`Fact/Metric`):** Draft claims `10,120` delivered orders; proof: `sql/a3_city_kpi.sql` / `orders_clean.csv` shows `9,947`.
+2. **Non-existent `csat_score` column (`Schema/Fabrication`):** Draft cites `0.42` correlation with `csat_score`; proof: column absent from `orders_raw.csv`, `orders_clean.csv`, and `dark_stores.csv`.
+3. **Week 1 to Week 4 drop (`Trend/Metric`):** Draft claims `12.4 pp` drop; proof: `sql/a3_weekly_kpi.sql` shows `86.51%` (W44) to `81.26%` (W47) = `-5.25 pp`.
+4. **Rider shortage claim (`Unsupported Causality`):** Draft blames rider shortage; proof: no rider shift/headcount columns exist in schema.
+5. **Rain / weather claim (`Unsupported Causality`):** Draft blames Mumbai evening rain; proof: no weather/rainfall column exists in schema.
+6. **Worst cluster in Bengaluru (`Ranking`):** Draft names `Koramangala`; proof: `sql/b2_cluster_rank.sql` ranks `Whitefield` #1 (`25.54%` late rate) and `Koramangala` #2 (`11.69%`).
+7. **Highest late-rate category (`Ranking`):** Draft names `Snacks & Beverages`; proof: `analysis.py` B3 shows `Snacks & Beverages` is lowest late rate (`13.94%`) and `Fruits & Vegetables` is highest (`19.93%`).
+8. **Boundary rule (`Definition`):** Draft uses `< 10` minutes; proof: `analysis.py` A4 shows `<= 10` (`84.26%`) vs `< 10` (`83.38%`), diff `0.87 pp` (`173` exact `10m` orders).
 
 ## D3
-Implemented in `pipeline.py` with `clean()`, `check()` (assertions on row counts, exclusions, joins, and delivery minutes), and `summarize()`.
+Implemented in `pipeline.py` with `clean()`, `check()`, and `summarize()`.
+
+```text
+UNVERIFIED — paste actual `py pipeline.py` terminal output here after running it in PowerShell.
+```
 
 ## E1
-**Decision Memo — SLA Recovery Plan**
-
-Overall SLA compliance stands at `84.26%` (`3,113` late out of `19,772` delivered orders), with a steady slide from `86.51%` in Week 44 to `81.26%` in Week 47. Three concentrated bottlenecks drive most of the excess lateness: `Evening` (`922.6` excess late orders; `26.28%` late rate), `Bengaluru - Whitefield` (`242.9` excess late orders; `25.54%` late rate), and `Mumbai - Fruits & Vegetables` (`195.1` excess late orders; `25.66%` late rate overall, reaching `41.41%` late in Mumbai evenings).
-
-**Recommendations:**
-1. **Evening Peak Prep & Dispatch Wave (18:00–21:59):** Pre-stage high-velocity SKUs and add dedicated evening picking/dispatch capacity during the 18:00–21:59 window. Because evening accounts for `2,302` of the `3,113` late orders (`922.6` above baseline), cutting evening excess late orders by `30%` would eliminate roughly `~277` late orders across the 4-week window.
-2. **Bengaluru Whitefield Operational Intervention:** Audit fulfillment and routing in `Whitefield` (`25.54%` late rate vs `11.47%–11.69%` in other Bengaluru clusters). Reducing Whitefield's excess late orders (`242.9`) by `35%` would remove roughly `~85` late orders.
-3. **Mumbai Evening Produce Prep Workflow:** Shift `Fruits & Vegetables` sorting, weighing, and pre-packing earlier before `18:00` in Mumbai dark stores to reduce evening prep bottlenecks (`41.41%` late rate in Mumbai evening). Trimming `35%` of `Mumbai - Fruits & Vegetables` excess late orders (`195.1`) would save roughly `~68` late orders.
-
-Combined, these targeted actions address `~430` excess late orders (`~13.8%` of all `3,113` late orders) without overhauling low-latency periods like `Afternoon` (`6.92%` late rate).
+- **Decision Required:** Approve targeted SLA recovery actions for Evening (`19–21` per rubric), Bengaluru `Whitefield`, and Mumbai `Fruits & Vegetables`.
+- **What We Found:** Overall SLA is `84.26%` (`3,113` late / `19,772` delivered), declining from `86.51%` (W44) to `81.26%` (W47).
+- **Evidence:** Evening `922.6` excess late (`26.28%`), Whitefield `242.9` excess late (`25.54%`), Mumbai Fruits & Vegetables `195.1` excess late (`25.66%`; `41.41%` in evening). Exact cause is **cause unknown** from current columns alone.
+- **Recommendation:** Execute focused peak-prep, cluster audit, and produce pre-staging pilots rather than store-wide changes.
+  - Evening (`19–21` rubric window) prep/dispatch wave — **Owner:** City Ops Lead | **Due:** Within 2 weeks.
+  - Bengaluru `Whitefield` routing/layout audit — **Owner:** Bengaluru Cluster Lead | **Due:** Within 2 weeks.
+  - Mumbai `Fruits & Vegetables` pre-pack workflow — **Owner:** Merchandising & Store Ops Lead | **Due:** Within 3 weeks.
+- **Next Steps:** Verify `19–21` SQL bucket parity, run `pipeline.py` in a clean checkout, and track weekly SLA (`W48+`).
+- **Limitations:** No rider, weather, prep-time, or CSAT telemetry; **cause unknown** for residual variance.
 
 ## E2
-**Store Manager Note: Why Evenings & Produce Get Delayed**
+**Store Manager Note (19–21 Peak & Produce)**
 
-Across all delivered orders, about `84` out of `100` orders reach customers in `10` minutes or less, and `16` run late. However, during the `Evening` rush (`18:00–21:59`), roughly `1 in 4` orders (`26.3%`) goes past `10` minutes, making evenings your toughest window.
-
-Two specific spots need extra attention right now. First, in `Bengaluru - Whitefield`, about `1 in 4` deliveries (`25.5%`) is late—much higher than nearby Bengaluru areas (`~11.5%`). Second, `Fruits & Vegetables` takes longer during busy hours, especially in `Mumbai` evenings where over `4 in 10` orders (`41.4%`) run late.
-
-For your daily shift: get `Fruits & Vegetables` pre-packed before the evening rush starts, keep fast-moving items easy to reach at the front of the dark store, and prioritize evening orders that are close to the `10`-minute mark so fewer cross the line late.
+About `84` in `100` delivered orders meet the 10-minute SLA, while `16` run late. Treat an "8-minute average promise" as an internal safety buffer—not a guarantee—because tail delays still cross 10 minutes. A `95%` confidence interval simply means that if we repeated sampling the same way, the true gap would land inside that range about 95 times out of 100. During the `19–21` rush (and especially `Fruits & Vegetables` in Mumbai or `Whitefield` in Bengaluru), pre-pack produce early and prioritize orders nearing 10 minutes.
 
 ## E3
-**Extension X1 — Distance Buckets on Delivered Orders:**
+**Extension X1 — Distance Buckets (Current `analysis.py` Output):**
 
 | Distance Bucket (`distance_km`) | Delivered Orders | Late Orders (`> 10m`) | Late Rate % | SLA Compliance % |
 |---|---:|---:|---:|---:|
@@ -147,14 +179,17 @@ For your daily shift: get `Fruits & Vegetables` pre-packed before the evening ru
 | `1.0 – 2.0 km` | 5,112 | 946 | 18.51% | 81.49% |
 | `> 2.0 km` | 2,472 | 604 | 24.43% | 75.57% |
 
-Late rate rises monotonically with distance (`12.82%` within `1.0 km` to `24.43%` above `2.0 km`), showing longer travel distances compound prep delays.
+- **Rubric Buckets (`< 1.0`, `1.0–1.5` inclusive, `> 1.5`) & Whitefield-Excluded Repeat:** `UNVERIFIED — compute with Python/SQL snippet below from orders_clean.csv.`
 
 ## E4
 **AI-Use Log & Validation Note**
 
-| Task | AI Role | Verification / Edit Made |
-|---|---|---|
-| A2–B5 & D3 | Generated starter Python/SQL structure | Executed all scripts against `qc.db`/`orders_clean.csv`; verified exact counts (`20,432` clean, `19,772` delivered) and fixed path/formatting issues |
-| C1, D1–D2, E1–E3 | Drafted specs, audit points, memos, and X1 table | Cross-checked every figure against `analysis.py` output and removed unsupported claims from the unverified draft |
+| Tool | Task | Prompt Summary | What It Got Wrong | What You Changed |
+|---|---|---|---|---|
+| Coding/Analyst AI | A2–B5, D1–D3, E1–E3 drafts | Generate SQL/Python analysis, audit draft, memos, README | Duplicate print lines; unverified assumptions/buckets; rubric mismatches | Audited against outputs, added KPI card/stakeholders/E1 sections, flagged unverified items |
 
-All numerical claims in this repository were verified directly from local execution of `make_data.py`, `clean.py`, `sql/*.sql`, `analysis.py`, and `pipeline.py`; no external data or unverified AI claims were accepted at face value.
+- **Sources:** `orders_raw.csv`, `dark_stores.csv`, `orders_clean.csv`, `qc.db`, `make_data.py`, `clean.py`, `analysis.py`, `pipeline.py`, `sql/*.sql`, `dashboard_spec.md`.
+- **AI Usage:** Assisted with scaffolding, formatting, and initial prose drafts.
+- **Manual Checks:** Cross-checked counts (`20,432` clean, `19,772` delivered), `<= 10` vs `< 10` boundary (`0.87 pp`), and 8-error audit items.
+- **Changes Made:** Added A1 skip impacts, A2 KPI card, A4 stakeholder grid, B4 hypotheses, D1 4-part structure, D2 proof/types, E1 required headings/owners/dates, E2 8-min & 95% CI notes, and E4 log/sections.
+- **Analysis Limits:** Missing rider/weather/CSAT columns; `19–21` window check, `pipeline.py` paste, and `< 1.0` / `1.0–1.5` / `> 1.5` + Whitefield-excluded repeat still need local verification.
