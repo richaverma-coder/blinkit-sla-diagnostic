@@ -124,7 +124,7 @@ Top 3 bottlenecks by excess late orders (`delivered * (segment_late_rate - overa
 - **Mumbai - Fruits & Vegetables vs Overall:** `+9.92 pp` (`95% CI: +7.92 pp to +11.91 pp`, `SE = 1.02 pp`)
 - **Ice Cream & Frozen (`16.93%`, `n = 2,387`) vs Grocery & Staples (`14.44%`, `n = 5,429`):** Late-rate gap is `+2.48 pp` (`95% CI: +0.71 pp to +4.26 pp`, `SE = 0.90 pp`). Because the entire 95% CI is strictly above `0`, `Ice Cream & Frozen` has a statistically significant higher late rate than `Grocery & Staples` in this dataset.
 - **Ice Cream & Frozen vs Grocery & Staples (Mean `delivery_minutes` Gap):** `+0.23` min (`95% CI: +0.098` to `+0.361` min).
-- **Non-Evening Late-Rate Gap & Mean-Minutes CI:** Pending dedicated non-evening slice output (already documented as evening-concentrated in B3).
+- **Non-Evening (`outside 19–21`) — Ice Cream & Frozen vs Grocery & Staples:** Late-rate gap `-0.09 pp` (`95% CI: -1.70 to +1.51 pp`); mean `delivery_minutes` gap `-0.110 min` (`95% CI: -0.245 to +0.024 min`).
 
 ## C1
 See `dashboard_spec.md` for the full 5-worksheet specification, global `City` filter, `Top-N` parameter (`3–8`), three data-backed annotations, and `1200 × 768` canvas/refresh details.
@@ -203,4 +203,4 @@ About `84` in `100` delivered orders meet the 10-minute SLA, while `16` run late
 - **AI Usage:** Assisted with scaffolding, formatting, and initial prose drafts.
 - **Manual Checks:** Verified `make_data.py` -> `clean.py` -> `pipeline.py` (`20,432` clean, `19,772` delivered, `84.26%` SLA), `19–21` late rate (`29.74%`), mean-minutes CI, and distance buckets with/without `Whitefield`.
 - **Changes Made:** Added A1 skip impacts, A2 KPI card, A4 stakeholder grid, B4 hypotheses, D1 4-part structure, D2 proof/types, E1 required headings/owners/dates, E2 8-min & 95% CI notes, E3 rubric distance buckets, and E4 log/sections.
-- **Analysis Limits:** Missing rider, weather, prep-time, and CSAT columns; non-evening slice gap/CI still pending if needed.
+- **Analysis Limits:** Missing rider, weather, prep-time, and CSAT telemetry; residual variance outside the logged `19–21` window remains unattributed in current columns.
